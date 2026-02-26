@@ -1,0 +1,560 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>学校週案管理システム - ハイブリッド版</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700&display=swap');
+        :root {
+            --ud-font: 'UD Digi Kyokasho N-R', 'UD デジタル 教科書体 N-R', 'BIZ UDPGothic', 'Noto Sans JP', sans-serif;
+            --ud-font-bold: 'UD Digi Kyokasho N-B', 'UD デジタル 教科書体 N-B', 'BIZ UDPGothic', 'Noto Sans JP', sans-serif;
+        }
+        body { font-family: var(--ud-font); background-color: #f8fafc; color: #1e293b; font-size: 14px; }
+        .font-bold-ud { font-family: var(--ud-font-bold); font-weight: bold; }
+        .milky-card { background: white; border-radius: 1rem; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05); border: 1px solid #e2e8f0; }
+        .table-input { width: 100%; height: 100%; border: none; padding: 6px; font-size: 0.75rem; background: transparent; transition: background 0.2s; }
+        .table-input:focus { outline: 2px solid #3b82f6; background: white; z-index: 10; }
+        .loading-overlay { position: fixed; inset: 0; background: rgba(255, 255, 255, 0.95); display: flex; align-items: center; justify-content: center; z-index: 100; flex-direction: column; transition: opacity 0.5s; }
+        .loading-overlay.hidden { opacity: 0; pointer-events: none; }
+        .calendar-day { min-height: 140px; border: 1px solid #e2e8f0; background: white; padding: 4px; transition: all 0.2s; }
+        .calendar-day:hover { border-color: #6366f1; box-shadow: 0 4px 12px rgba(99, 102, 241, 0.1); }
+        .calendar-input-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 2px; }
+        .c-in { font-size: 10px; border: 1px solid #f1f5f9; width: 100%; padding: 2px; border-radius: 4px; }
+        .c-in:focus { outline: 2px solid #6366f1; background: #f5f3ff; }
+        
+        @media print { 
+            .no-print { display: none !important; } 
+            body { background: white; padding: 0; } 
+            .milky-card { box-shadow: none; border: 1px solid #000; border-radius: 0; padding: 0; margin-bottom: 20px; }
+            .grid { display: block; }
+            .max-w-\[1650px\] { max-width: 100%; }
+            table { font-size: 10pt; border-collapse: collapse; }
+            th, td { border: 1pt solid #000 !important; }
+        }
+    </style>
+</head>
+<body class="p-2 md:p-6">
+    <!-- ローディング画面 -->
+    <div id="loading" class="loading-overlay">
+        <div class="inline-block animate-spin rounded-full h-12 w-12 border-4 border-indigo-600 border-t-transparent mb-4"></div>
+        <p class="font-bold-ud text-indigo-700 text-lg">システムを起動中...</p>
+        <p id="loading-status" class="text-xs text-gray-400 mt-2">データを読み込んでいます</p>
+    </div>
+
+    <div class="max-w-[1650px] mx-auto">
+        <header class="flex flex-col xl:flex-row justify-between items-center mb-6 gap-4 no-print">
+            <div class="flex items-center gap-5">
+                <div class="p-4 bg-gradient-to-br from-indigo-600 to-blue-500 text-white rounded-2xl shadow-xl">
+                    <i data-lucide="layout" class="w-8 h-8"></i>
+                </div>
+                <div>
+                    <h1 class="text-3xl font-bold-ud tracking-tight text-gray-900">学校週案管理システム <span class="text-indigo-600 text-lg ml-2">Smart Hybrid</span></h1>
+                    <div class="flex flex-wrap items-center gap-3 mt-1">
+                        <span id="sync-status" class="text-xs text-blue-600 font-bold bg-blue-50 px-2 py-0.5 rounded-full flex items-center gap-1">
+                            <i data-lucide="save" class="w-3 h-3"></i> ローカル保存モード
+                        </span>
+                        <span id="cloud-info" class="text-[11px] text-gray-400">Firebase未設定：このデバイスに保存されます</span>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="flex flex-wrap justify-center gap-3">
+                <button id="openCalendar" class="group flex items-center gap-2 px-6 py-3 bg-white border-2 border-indigo-100 rounded-2xl hover:border-indigo-400 hover:bg-indigo-50 transition-all shadow-sm font-bold-ud text-indigo-700">
+                    <i data-lucide="calendar" class="w-5 h-5 transition-transform group-hover:scale-110"></i> カレンダー一括入力
+                </button>
+                <button onclick="window.print()" class="flex items-center gap-2 px-6 py-3 bg-gray-800 text-white rounded-2xl hover:bg-black transition-all shadow-md font-bold-ud">
+                    <i data-lucide="printer" class="w-5 h-5"></i> 印刷
+                </button>
+                <button id="exportWord" class="flex items-center gap-2 px-6 py-3 bg-indigo-600 text-white rounded-2xl hover:bg-indigo-700 transition-all shadow-lg font-bold-ud">
+                    <i data-lucide="file-text" class="w-5 h-5"></i> Word出力
+                </button>
+            </div>
+        </header>
+
+        <div class="grid grid-cols-1 xl:grid-cols-2 gap-8">
+            <!-- 第1週（今週） -->
+            <div class="milky-card p-6 border-t-[10px] border-t-rose-400" id="print-area-w1">
+                <div class="flex justify-between items-start mb-6">
+                    <div class="flex-1">
+                        <div class="flex flex-wrap items-center gap-3">
+                            <h2 class="text-2xl font-bold-ud text-rose-600 flex items-center gap-2">
+                                <i data-lucide="edit-3" class="w-7 h-7"></i> 今週の予定
+                            </h2>
+                            <div class="bg-rose-100 text-rose-700 px-4 py-1.5 rounded-full text-sm font-bold-ud flex items-center gap-2 shadow-sm">
+                                <i data-lucide="user-cog" class="w-4 h-4"></i> 週番: <span id="w1-staff-display">未設定</span>
+                            </div>
+                            <div class="no-print">
+                                <select id="w1-handout-type" class="text-xs border-2 border-rose-100 rounded-xl px-3 py-1.5 outline-none focus:border-rose-400 bg-white text-rose-700 font-bold-ud cursor-pointer">
+                                    <option value="時間割のみ">配布物：時間割のみ</option>
+                                    <option value="時間割＋通信">配布物：時間割＋通信</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div id="w1-date-display" class="text-xl font-bold text-gray-500 mt-2">日付を選択してください</div>
+                    </div>
+                    <div class="flex flex-col items-end gap-2 no-print">
+                        <label class="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Start Date</label>
+                        <input type="date" id="w1-start-date" class="text-sm border-2 border-rose-100 rounded-xl px-3 py-2 outline-none focus:border-rose-400 focus:ring-4 focus:ring-rose-50 shadow-sm transition-all">
+                    </div>
+                </div>
+                
+                <div class="overflow-hidden rounded-2xl border border-gray-200 mb-6 shadow-sm">
+                    <table class="w-full border-collapse text-[13px]">
+                        <thead class="bg-rose-50 font-bold-ud text-rose-700">
+                            <tr>
+                                <th class="border border-gray-200 p-3 w-16 bg-rose-100/50">校時</th>
+                                <th class="border border-gray-200 p-3 text-center" id="w1-day-0">月</th>
+                                <th class="border border-gray-200 p-3 text-center" id="w1-day-1">火</th>
+                                <th class="border border-gray-200 p-3 text-center" id="w1-day-2">水</th>
+                                <th class="border border-gray-200 p-3 text-center" id="w1-day-3">木</th>
+                                <th class="border border-gray-200 p-3 text-center" id="w1-day-4">金</th>
+                            </tr>
+                        </thead>
+                        <tbody id="w1-table-body"></tbody>
+                    </table>
+                </div>
+
+                <div class="mb-6 overflow-hidden rounded-2xl border border-gray-200 shadow-sm">
+                    <table class="w-full border-collapse text-[12px]">
+                        <thead class="bg-gray-50 font-bold-ud text-gray-600">
+                            <tr>
+                                <th class="border border-gray-200 p-3 w-16 bg-gray-100 text-center">下校</th>
+                                <th class="border border-gray-200 p-3 text-center">月</th>
+                                <th class="border border-gray-200 p-3 text-center">火</th>
+                                <th class="border border-gray-200 p-3 text-center">水</th>
+                                <th class="border border-gray-200 p-3 text-center">木</th>
+                                <th class="border border-gray-200 p-3 text-center" id="w1-dis-title-4">金</th>
+                            </tr>
+                        </thead>
+                        <tbody id="w1-dismissal-body"></tbody>
+                    </table>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div class="p-4 bg-rose-50 rounded-2xl border border-rose-100 shadow-sm">
+                        <label class="flex items-center gap-2 text-xs font-bold-ud text-rose-600 mb-2 uppercase tracking-wider">
+                            <i data-lucide="alert-circle" class="w-4 h-4"></i> 重要・確認
+                        </label>
+                        <textarea id="w1-memo-1" class="w-full h-28 bg-transparent text-[13px] outline-none resize-none leading-relaxed text-gray-700" readonly placeholder="カレンダーの内容"></textarea>
+                    </div>
+                    <div class="p-4 bg-blue-50 rounded-2xl border border-blue-100 shadow-sm">
+                        <label class="flex items-center gap-2 text-xs font-bold-ud text-blue-600 mb-2 uppercase tracking-wider">
+                            <i data-lucide="info" class="w-4 h-4"></i> 通信・連絡
+                        </label>
+                        <textarea id="w1-memo-2" class="w-full h-28 bg-transparent text-[13px] outline-none resize-none leading-relaxed text-gray-700" readonly></textarea>
+                    </div>
+                    <div class="p-4 bg-emerald-50 rounded-2xl border border-emerald-100 shadow-sm">
+                        <label class="flex items-center gap-2 text-xs font-bold-ud text-emerald-600 mb-2 uppercase tracking-wider">
+                            <i data-lucide="clipboard-list" class="w-4 h-4"></i> 行事・提出
+                        </label>
+                        <textarea id="w1-memo-3" class="w-full h-28 bg-transparent text-[13px] outline-none resize-none leading-relaxed text-gray-700" readonly></textarea>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 第2週（来週） -->
+            <div class="milky-card p-6 border-t-[10px] border-t-indigo-400" id="print-area-w2">
+                <div class="flex justify-between items-start mb-6">
+                    <div class="flex-1">
+                        <div class="flex flex-wrap items-center gap-3">
+                            <h2 class="text-2xl font-bold-ud text-indigo-600 flex items-center gap-2">
+                                <i data-lucide="check-square" class="w-7 h-7"></i> 来週の予定
+                            </h2>
+                            <div class="bg-indigo-100 text-indigo-700 px-4 py-1.5 rounded-full text-sm font-bold-ud flex items-center gap-2 shadow-sm">
+                                <i data-lucide="user-cog" class="w-4 h-4"></i> 週番: <span id="w2-staff-display">未設定</span>
+                            </div>
+                            <div class="no-print">
+                                <select id="w2-handout-type" class="text-xs border-2 border-indigo-100 rounded-xl px-3 py-1.5 outline-none focus:border-indigo-400 bg-white text-indigo-700 font-bold-ud cursor-pointer">
+                                    <option value="時間割のみ">配布物：時間割のみ</option>
+                                    <option value="時間割＋通信">配布物：時間割＋通信</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div id="w2-date-display" class="text-xl font-bold text-gray-500 mt-2">日付を選択してください</div>
+                    </div>
+                    <div class="flex flex-col items-end gap-2 no-print">
+                        <label class="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Start Date</label>
+                        <input type="date" id="w2-start-date" class="text-sm border-2 border-indigo-100 rounded-xl px-3 py-2 outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-50 shadow-sm transition-all">
+                    </div>
+                </div>
+                <div class="overflow-hidden rounded-2xl border border-gray-200 mb-6 shadow-sm">
+                    <table class="w-full border-collapse text-[13px]">
+                        <thead class="bg-indigo-50 font-bold-ud text-indigo-700">
+                            <tr>
+                                <th class="border border-gray-200 p-3 w-16 bg-indigo-100/50">校時</th>
+                                <th class="border border-gray-200 p-3 text-center" id="w2-day-0">月</th>
+                                <th class="border border-gray-200 p-3 text-center" id="w2-day-1">火</th>
+                                <th class="border border-gray-200 p-3 text-center" id="w2-day-2">水</th>
+                                <th class="border border-gray-200 p-3 text-center" id="w2-day-3">木</th>
+                                <th class="border border-gray-200 p-3 text-center" id="w2-day-4">金</th>
+                            </tr>
+                        </thead>
+                        <tbody id="w2-table-body"></tbody>
+                    </table>
+                </div>
+                <div class="mb-6 overflow-hidden rounded-2xl border border-gray-200 shadow-sm">
+                    <table class="w-full border-collapse text-[12px]">
+                        <thead class="bg-gray-50 font-bold-ud text-gray-600">
+                            <tr>
+                                <th class="border border-gray-200 p-3 w-16 bg-gray-100 text-center">下校</th>
+                                <th class="border border-gray-200 p-3 text-center">月</th>
+                                <th class="border border-gray-200 p-3 text-center">火</th>
+                                <th class="border border-gray-200 p-3 text-center">水</th>
+                                <th class="border border-gray-200 p-3 text-center">木</th>
+                                <th class="border border-gray-200 p-3 text-center" id="w2-dis-title-4">金</th>
+                            </tr>
+                        </thead>
+                        <tbody id="w2-dismissal-body"></tbody>
+                    </table>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div class="p-4 bg-rose-50 rounded-2xl border border-rose-100 shadow-sm"><textarea id="w2-memo-1" class="w-full h-28 bg-transparent text-[13px] outline-none resize-none" readonly></textarea></div>
+                    <div class="p-4 bg-blue-50 rounded-2xl border border-blue-100 shadow-sm"><textarea id="w2-memo-2" class="w-full h-28 bg-transparent text-[13px] outline-none resize-none" readonly></textarea></div>
+                    <div class="p-4 bg-emerald-50 rounded-2xl border border-emerald-100 shadow-sm"><textarea id="w2-memo-3" class="w-full h-28 bg-transparent text-[13px] outline-none resize-none" readonly></textarea></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 設定セクション -->
+        <footer class="mt-12 milky-card p-8 no-print border-b-8 border-b-gray-800">
+            <h3 class="text-xl font-bold-ud mb-6 flex items-center gap-3 text-gray-800">
+                <i data-lucide="settings" class="w-6 h-6 text-indigo-600"></i> 共通設定・同期設定
+            </h3>
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                <div class="space-y-4">
+                    <div>
+                        <label class="flex items-center gap-2 text-sm font-bold text-gray-500 mb-2">
+                            <i data-lucide="users" class="w-4 h-4"></i> 週番名簿（1行に1人入力してください）
+                        </label>
+                        <textarea id="staff-list" class="w-full p-4 border-2 border-gray-100 rounded-2xl text-sm h-32 focus:ring-4 focus:ring-indigo-50 focus:border-indigo-200 outline-none transition-all shadow-inner" placeholder="山田&#10;佐藤"></textarea>
+                    </div>
+                </div>
+                <div class="space-y-6">
+                    <div class="bg-gray-50 p-6 rounded-2xl border border-gray-200">
+                        <label class="flex items-center gap-2 text-sm font-bold text-gray-700 mb-3">
+                            <i data-lucide="flag" class="w-4 h-4 text-indigo-600"></i> ローテーション基準日
+                        </label>
+                        <input type="date" id="rotation-base-date" class="w-full p-3 border-2 border-white rounded-xl outline-none focus:ring-4 focus:ring-indigo-100 shadow-sm">
+                        <p class="text-[11px] text-gray-400 mt-3">※基準日の週に名簿の1番目の人が週番になります</p>
+                    </div>
+                    <div class="bg-amber-50 p-4 rounded-xl border border-amber-200">
+                        <p class="text-xs text-amber-800 leading-relaxed">
+                            <strong>Firebaseについて:</strong><br>
+                            現在は「ローカル保存」で動作しています。複数の端末で同期したい場合は、Firebaseの設定が必要です。設定が正しく行われると自動的に「クラウド同期モード」に切り替わります。
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </footer>
+    </div>
+
+    <!-- カレンダーモーダル -->
+    <div id="calendar-modal" class="fixed inset-0 bg-gray-900/80 hidden z-50 items-center justify-center p-4 backdrop-blur-sm no-print">
+        <div class="bg-white rounded-[2.5rem] w-full max-w-[98vw] h-[95vh] flex flex-col shadow-2xl overflow-hidden">
+            <div class="p-6 border-b flex justify-between items-center bg-gray-50/50">
+                <div class="flex items-center gap-6">
+                    <h3 class="text-2xl font-bold-ud text-gray-800">マスターカレンダー入力</h3>
+                    <div class="flex items-center gap-3 bg-white border-2 border-gray-100 rounded-2xl p-1 shadow-sm">
+                        <button id="prevMonth" class="p-2 hover:bg-gray-50 rounded-xl transition-colors"><i data-lucide="chevron-left"></i></button>
+                        <span id="calendar-month-display" class="font-bold-ud w-36 text-center text-lg text-indigo-700"></span>
+                        <button id="nextMonth" class="p-2 hover:bg-gray-50 rounded-xl transition-colors"><i data-lucide="chevron-right"></i></button>
+                    </div>
+                </div>
+                <button id="closeCalendar" class="p-3 bg-gray-100 hover:bg-rose-100 hover:text-rose-600 text-gray-500 rounded-2xl"><i data-lucide="x" class="w-6 h-6"></i></button>
+            </div>
+            <div class="flex-1 overflow-y-auto p-6 bg-gray-100/30">
+                <div class="grid grid-cols-7 gap-3" id="calendar-grid"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Scripts -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, getDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // --- 設定 ---
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'school-shuan-v3';
+        const STORAGE_KEY = `shuan_backup_${appId}`;
+        
+        let db = null;
+        let auth = null;
+        let currentUser = null;
+        let globalData = { calendar: {}, dismissal: {}, config: {} };
+        const periods = ["event", "p1", "p2", "p3", "p4", "break", "p5", "p6", "lunch", "after"];
+        const periodLabels = { event:"行事", p1:"1", p2:"2", p3:"3", p4:"4", break:"業間", p5:"5", p6:"6", lunch:"給食", after:"放課後" };
+        const dayNames = ["月", "火", "水", "木", "金"];
+        const gradeNames = ["1年", "2年", "3年", "4年", "5年", "6年"];
+
+        // 1. UIの枠組みだけ即座に作成
+        initUI();
+
+        // 2. ローカルからデータを読み込んで表示（Firebaseを待たずに表示）
+        loadFromLocal();
+        applyDataToUI();
+        lucide.createIcons();
+
+        // 3. Firebase初期化（失敗しても、あるいは設定がなくても止まらないようにする）
+        async function startSystem() {
+            try {
+                // コンフィグの存在チェック
+              const firebaseConfig = {
+  apiKey: "AIzaSyCj0lHIb03a7p1j--bjUV4gIlZooXFnjmE",
+  authDomain: "school-shuan.firebaseapp.com",
+  projectId: "school-shuan",
+  storageBucket: "school-shuan.firebasestorage.app",
+  messagingSenderId: "74883444664",
+  appId: "1:74883444664:web:5d52addc97f081a838e94d"
+};
+
+const app = initializeApp(firebaseConfig);
+auth = getAuth(app);
+db = getFirestore(app);
+
+                // セーフティタイマー（5秒で強制解除）
+                const forceShowTimer = setTimeout(() => {
+                    console.warn("Firebase timeout: Force showing local UI");
+                    finishLoading();
+                }, 5000);
+
+                if (auth) {
+                    onAuthStateChanged(auth, async (user) => {
+                        if (user) {
+                            currentUser = user;
+                            const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'global', 'masterRecord');
+                            onSnapshot(docRef, (snap) => {
+                                clearTimeout(forceShowTimer);
+                                if (snap.exists()) {
+                                    globalData = snap.data();
+                                    applyDataToUI();
+                                    document.getElementById('sync-status').innerHTML = '<i data-lucide="cloud" class="w-3 h-3"></i> クラウド同期中';
+                                    document.getElementById('cloud-info').innerText = `ID: ${user.uid.substring(0,8)}...`;
+                                } else {
+                                    saveToCloud();
+                                }
+                                finishLoading();
+                            }, (err) => {
+                                console.error("Snapshot error:", err);
+                                finishLoading();
+                            });
+                        }
+                    });
+
+                    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                        await signInWithCustomToken(auth, __initial_auth_token);
+                    } else {
+                        await signInAnonymously(auth);
+                    }
+                }
+            } catch (e) {
+                console.warn("System failed to start Firebase:", e);
+                finishLoading();
+            }
+        }
+
+        function finishLoading() {
+            const loader = document.getElementById('loading');
+            if (loader) loader.classList.add('hidden');
+        }
+
+        function loadFromLocal() {
+            const saved = localStorage.getItem(STORAGE_KEY);
+            if (saved) {
+                try {
+                    globalData = JSON.parse(saved);
+                } catch(e) {
+                    console.error("Local load error:", e);
+                }
+            }
+        }
+
+        function saveToLocal() {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(globalData));
+        }
+
+        async function saveToCloud() {
+            saveToLocal();
+            if (!db || !currentUser) return;
+            
+            try {
+                const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'global', 'masterRecord');
+                await setDoc(docRef, globalData);
+                document.getElementById('sync-status').innerHTML = '<i data-lucide="cloud-check" class="w-3 h-3 text-emerald-600"></i> 同期済み';
+            } catch (e) {
+                document.getElementById('sync-status').innerHTML = '<i data-lucide="alert-circle" class="w-3 h-3 text-rose-500"></i> オフライン';
+            }
+            lucide.createIcons();
+        }
+
+        function initUI() {
+            ['w1', 'w2'].forEach(week => {
+                const tbody = document.getElementById(`${week}-table-body`);
+                const disBody = document.getElementById(`${week}-dismissal-body`);
+                if(!tbody || !disBody) return;
+
+                tbody.innerHTML = "";
+                disBody.innerHTML = "";
+                
+                periods.forEach(p => {
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `<td class="border border-gray-200 p-2 text-center font-bold-ud bg-gray-50/80 text-gray-600">${periodLabels[p]}</td>` +
+                        [0,1,2,3,4].map(d => `<td class="border border-gray-200 p-0 h-11"><input type="text" id="${week}-${p}-${d}" class="table-input" readonly></td>`).join('');
+                    tbody.appendChild(tr);
+                });
+
+                gradeNames.forEach((name, gIdx) => {
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `<td class="border border-gray-200 p-2 text-center font-bold-ud bg-gray-50/80 text-gray-500">${name}</td>` +
+                        [0,1,2,3,4].map(dIdx => `<td class="border border-gray-200 p-0 h-10"><input type="text" id="${week}-dis-${dIdx}-${gIdx+1}" class="table-input dis-in" placeholder="-"></td>`).join('');
+                    disBody.appendChild(tr);
+                });
+            });
+        }
+
+        function applyDataToUI() {
+            const cfg = globalData.config || {};
+            if(document.getElementById('w1-start-date')) document.getElementById('w1-start-date').value = cfg.w1Start || '';
+            if(document.getElementById('w2-start-date')) document.getElementById('w2-start-date').value = cfg.w2Start || '';
+            if(document.getElementById('staff-list')) document.getElementById('staff-list').value = cfg.staffList || '';
+            if(document.getElementById('rotation-base-date')) document.getElementById('rotation-base-date').value = cfg.rotationBase || '';
+            if(document.getElementById('w1-handout-type')) document.getElementById('w1-handout-type').value = cfg.w1Handout || '時間割のみ';
+            if(document.getElementById('w2-handout-type')) document.getElementById('w2-handout-type').value = cfg.w2Handout || '時間割のみ';
+
+            const dis = globalData.dismissal || {};
+            document.querySelectorAll('.dis-in').forEach(el => {
+                el.value = dis[el.id] || '';
+            });
+
+            refreshCalculatedViews();
+        }
+
+        function refreshCalculatedViews() {
+            const cal = globalData.calendar || {};
+            const staffList = (document.getElementById('staff-list')?.value || "").split('\n').map(s => s.trim()).filter(s => s);
+            const rotationBaseStr = document.getElementById('rotation-base-date')?.value;
+
+            ['w1', 'w2'].forEach(w => {
+                const startStr = document.getElementById(`${w}-start-date`)?.value;
+                if (!startStr) return;
+
+                const start = new Date(startStr);
+                const end = new Date(start);
+                end.setDate(start.getDate() + 4);
+                
+                const dateDisplay = document.getElementById(`${w}-date-display`);
+                if(dateDisplay) dateDisplay.innerText = `${start.getMonth()+1}/${start.getDate()} (月) 〜 ${end.getMonth()+1}/${end.getDate()} (金)`;
+
+                if (staffList.length && rotationBaseStr) {
+                    const getMon = (d) => { const date = new Date(d); const day = date.getDay(); return new Date(date.setDate(date.getDate() - day + (day === 0 ? -6 : 1))).setHours(0,0,0,0); };
+                    const diffWeeks = Math.round((getMon(start) - getMon(new Date(rotationBaseStr))) / (7 * 24 * 60 * 60 * 1000));
+                    const idx = ((diffWeeks % staffList.length) + staffList.length) % staffList.length;
+                    const staffDisplay = document.getElementById(`${w}-staff-display`);
+                    if(staffDisplay) staffDisplay.innerText = staffList[idx] || '未設定';
+                }
+
+                [1,2,3].forEach(m => { if(document.getElementById(`${w}-memo-${m}`)) document.getElementById(`${w}-memo-${m}`).value = ""; });
+
+                for (let d = 0; d < 5; d++) {
+                    const target = new Date(start); target.setDate(start.getDate() + d);
+                    const key = `${target.getFullYear()}-${target.getMonth()+1}-${target.getDate()}`;
+                    const dayData = cal[key] || {};
+                    
+                    const h = document.getElementById(`${w}-day-${d}`);
+                    const disH = document.getElementById(`${w}-dis-title-${d}`);
+                    const label = `<span class="block text-[10px] text-gray-400 font-normal">${target.getMonth()+1}/${target.getDate()}</span>${dayNames[d]}`;
+                    if(h) h.innerHTML = label;
+                    if(disH) disH.innerHTML = label;
+
+                    periods.forEach(p => { 
+                        const el = document.getElementById(`${w}-${p}-${d}`); 
+                        if(el) el.value = dayData[p] || ''; 
+                    });
+                    
+                    if (dayData.memo1) document.getElementById(`${w}-memo-1`).value += `${dayNames[d]}：${dayData.memo1}\n`;
+                    if (dayData.memo2) document.getElementById(`${w}-memo-2`).value += `${dayNames[d]}：${dayData.memo2}\n`;
+                    if (dayData.memo3) document.getElementById(`${w}-memo-3`).value += `${dayNames[d]}：${dayData.memo3}\n`;
+                }
+            });
+        }
+
+        let saveTimer;
+        document.addEventListener('input', e => {
+            clearTimeout(saveTimer);
+            saveTimer = setTimeout(() => {
+                if (e.target.classList.contains('c-in')) {
+                    const { date, type } = e.target.dataset;
+                    if (!globalData.calendar[date]) globalData.calendar[date] = {};
+                    globalData.calendar[date][type] = e.target.value;
+                }
+                if (e.target.classList.contains('dis-in')) {
+                    globalData.dismissal[e.target.id] = e.target.value;
+                }
+                globalData.config = {
+                    w1Start: document.getElementById('w1-start-date').value,
+                    w2Start: document.getElementById('w2-start-date').value,
+                    staffList: document.getElementById('staff-list').value,
+                    rotationBase: document.getElementById('rotation-base-date').value,
+                    w1Handout: document.getElementById('w1-handout-type').value,
+                    w2Handout: document.getElementById('w2-handout-type').value
+                };
+                saveToCloud();
+                refreshCalculatedViews();
+            }, 800);
+        });
+
+        let currentYear = new Date().getFullYear();
+        let currentMonth = new Date().getMonth();
+        const modal = document.getElementById('calendar-modal');
+        document.getElementById('openCalendar').onclick = () => { modal.classList.replace('hidden','flex'); renderCalendar(); };
+        document.getElementById('closeCalendar').onclick = () => { modal.classList.replace('flex','hidden'); };
+        document.getElementById('prevMonth').onclick = () => { currentMonth--; if(currentMonth<0){currentMonth=11;currentYear--;} renderCalendar(); };
+        document.getElementById('nextMonth').onclick = () => { currentMonth++; if(currentMonth>11){currentMonth=0;currentYear++;} renderCalendar(); };
+
+        function renderCalendar() {
+            const grid = document.getElementById('calendar-grid'); 
+            if(!grid) return;
+            grid.innerHTML = "";
+            document.getElementById('calendar-month-display').innerText = `${currentYear}年 ${currentMonth+1}月`;
+            ["日","月","火","水","木","金","土"].forEach(h => {
+                const d = document.createElement('div'); d.className="text-center text-xs font-bold p-2 text-gray-400"; d.innerText=h; grid.appendChild(d);
+            });
+            const firstDay = new Date(currentYear, currentMonth, 1).getDay();
+            const lastDate = new Date(currentYear, currentMonth+1, 0).getDate();
+            for(let i=0; i<firstDay; i++) grid.appendChild(document.createElement('div'));
+            for(let d=1; d<=lastDate; d++) {
+                const dateKey = `${currentYear}-${currentMonth+1}-${d}`;
+                const dayData = globalData.calendar[dateKey] || {};
+                const cell = document.createElement('div'); cell.className = "calendar-day rounded-2xl flex flex-col";
+                let inputs = `<div class="calendar-input-grid p-1">`;
+                periods.forEach(p => inputs += `<input type="text" data-date="${dateKey}" data-type="${p}" class="c-in" value="${dayData[p]||''}" placeholder="${periodLabels[p]}">`);
+                inputs += `</div>`;
+                cell.innerHTML = `<div class="text-[11px] font-bold p-2 border-b bg-gray-50/50 flex justify-between rounded-t-2xl"><span>${d}</span></div><div class="p-1 flex flex-col gap-1.5">${inputs}<div class="space-y-1 mt-1 border-t pt-1"><input type="text" data-date="${dateKey}" data-type="memo1" class="c-in bg-rose-50" value="${dayData.memo1||''}" placeholder="重要"><input type="text" data-date="${dateKey}" data-type="memo2" class="c-in bg-blue-50" value="${dayData.memo2||''}" placeholder="連絡"><input type="text" data-date="${dateKey}" data-type="memo3" class="c-in bg-emerald-50" value="${dayData.memo3||''}" placeholder="提出"></div></div>`;
+                grid.appendChild(cell);
+            }
+        }
+
+        document.getElementById('exportWord').onclick = () => {
+            const generateTableHTML = (w, title) => {
+                const dateRange = document.getElementById(`${w}-date-display`).innerText;
+                const staff = document.getElementById(`${w}-staff-display`).innerText;
+                const handout = document.getElementById(`${w}-handout-type`).value;
+                const rows = periods.map(p => {
+                    const cells = [0,1,2,3,4].map(d => `<td style="border:1pt solid #444; padding:4pt; text-align:center;">${document.getElementById(`${w}-${p}-${d}`).value || ''}</td>`).join('');
+                    return `<tr><td style="border:1pt solid #444; background:#f0f0f0; padding:4pt; text-align:center; font-weight:bold; font-size:9pt; width:50pt;">${periodLabels[p]}</td>${cells}</tr>`;
+                }).join('');
+                return `<div style="margin-bottom: 30pt;"><table style="width:100%; border-collapse:collapse; margin-bottom:15pt;"><tr><td style="font-size:16pt; font-weight:bold; border-bottom:3pt solid #333; padding-bottom:8pt;">${title} <span style="font-size:12pt; font-weight:normal; color:#666;">（${dateRange}）</span></td><td style="text-align:right; border-bottom:3pt solid #333; padding-bottom:8pt;"><span style="font-size:11pt; font-weight:bold;">配布物：${handout} / 週番：${staff}</span></td></tr></table><table style="width:100%; border-collapse:collapse; font-size:10pt; table-layout:fixed;"><thead><tr style="background:#e5e7eb;"><th style="border:1pt solid #444; width:50pt;">校時</th><th>月</th><th>火</th><th>水</th><th>木</th><th>金</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+            };
+            const fullHtml = `<html><head><meta charset='utf-8'><style>@page { size: A4 landscape; margin: 1cm; } body { font-family: 'Meiryo', sans-serif; }</style></head><body><h1 style="text-align:center; border:2pt solid #000; padding:10pt;">学校週案（ハイブリッド版）</h1>${generateTableHTML('w1', '今週の予定')}<br clear="all" style="page-break-before:always">${generateTableHTML('w2', '来週の予定')}</body></html>`;
+            const blob = new Blob([fullHtml], { type: 'application/msword;charset=utf-8' });
+            const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = `職員室だより_${new Date().toLocaleDateString('ja-JP').replace(/\//g,'-')}.doc`; link.click();
+        };
+
+        // システム開始（遅延なく実行）
+        startSystem();
+    </script>
+</body>
+</html>
